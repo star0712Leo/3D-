@@ -1,0 +1,199 @@
+
+import React, { useState, useEffect } from 'react';
+import Layout from './components/Layout';
+import FilamentCard from './components/FilamentCard';
+import Dashboard from './components/Dashboard';
+import AIAssistant from './components/AIAssistant';
+import AddFilamentModal from './components/AddFilamentModal';
+import { Filament, MaterialType } from './types';
+import { storageService } from './services/storageService';
+import { Icons } from './constants';
+
+const App: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<'inventory' | 'stats' | 'ai'>('inventory');
+  const [filaments, setFilaments] = useState<Filament[]>([]);
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    setFilaments(storageService.getFilaments());
+  }, []);
+
+  const handleUpdate = (updated: Filament) => {
+    storageService.updateFilament(updated);
+    // 使用函数式更新确保 UI 与存储实时同步
+    setFilaments(prev => prev.map(f => f.id === updated.id ? updated : f));
+  };
+
+  const handleDelete = (id: string) => {
+    storageService.deleteFilament(id);
+    // 使用函数式更新立即在 UI 上移除元素
+    setFilaments(prev => prev.filter(f => f.id !== id));
+  };
+
+  const handleManualAdd = (newFilament: Filament) => {
+    storageService.addFilament(newFilament);
+    setFilaments(prev => [...prev, newFilament]);
+  };
+
+  const handleClearEmpty = () => {
+    const emptyIds = filaments
+      .filter(f => (f.currentWeight - f.spoolWeight) <= 0)
+      .map(f => f.id);
+    
+    if (emptyIds.length === 0) {
+      alert('没有检测到已用完的耗材。');
+      return;
+    }
+
+    if (window.confirm(`检测到 ${emptyIds.length} 卷已用完的耗材，确定要一键清理吗？`)) {
+      const remaining = filaments.filter(f => !emptyIds.includes(f.id));
+      storageService.saveFilaments(remaining);
+      setFilaments(remaining);
+    }
+  };
+
+  const handleAddFromAI = (partial: Partial<Filament>) => {
+    const full: Filament = {
+      id: partial.id || Math.random().toString(36).substr(2, 9),
+      brand: partial.brand || '未知品牌',
+      material: (partial.material as MaterialType) || MaterialType.PLA,
+      colorName: partial.colorName || '自定义颜色',
+      colorHex: partial.colorHex || '#cccccc',
+      originalWeight: partial.originalWeight || 1000,
+      spoolWeight: partial.spoolWeight || 200,
+      currentWeight: partial.currentWeight || 1200,
+      price: partial.price || 0,
+      shop: partial.shop || '',
+      purchaseDate: partial.purchaseDate || new Date().toISOString().split('T')[0],
+      notes: partial.notes,
+      isFavorite: false
+    };
+    storageService.addFilament(full);
+    setFilaments(prev => [...prev, full]);
+    setActiveTab('inventory');
+  };
+
+  const handleExport = () => {
+    const dataStr = JSON.stringify(filaments, null, 2);
+    const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
+    const exportFileDefaultName = `filament_backup_${new Date().toISOString().split('T')[0]}.json`;
+    
+    const linkElement = document.createElement('a');
+    linkElement.setAttribute('href', dataUri);
+    linkElement.setAttribute('download', exportFileDefaultName);
+    linkElement.click();
+  };
+
+  const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const json = JSON.parse(event.target?.result as string);
+        if (Array.isArray(json)) {
+          storageService.saveFilaments(json);
+          setFilaments(json);
+          alert('数据恢复成功！');
+        }
+      } catch (err) {
+        alert('无效的备份文件');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const filteredFilaments = filaments.filter(f => 
+    f.brand.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    f.material.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    f.colorName.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  const emptyCount = filaments.filter(f => (f.currentWeight - f.spoolWeight) <= 0).length;
+
+  return (
+    <Layout activeTab={activeTab} setActiveTab={setActiveTab}>
+      {activeTab === 'inventory' && (
+        <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h1 className="text-3xl font-black text-slate-900 tracking-tight">耗材库</h1>
+              <div className="flex items-center space-x-3 mt-1">
+                <span className="text-slate-500 font-medium text-sm">共 {filaments.length} 卷</span>
+                <span className="text-slate-300">|</span>
+                <div className="flex space-x-3">
+                  <button onClick={handleExport} className="text-xs text-indigo-600 font-bold hover:text-indigo-800 transition-colors">导出备份</button>
+                  <label className="text-xs text-indigo-600 font-bold hover:text-indigo-800 transition-colors cursor-pointer">
+                    导入恢复
+                    <input type="file" accept=".json" onChange={handleImport} className="hidden" />
+                  </label>
+                  {emptyCount > 0 && (
+                    <button onClick={handleClearEmpty} className="text-xs text-rose-500 font-bold hover:text-rose-700 transition-colors">
+                      清理空盘 ({emptyCount})
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+            
+            <div className="flex space-x-2">
+              <div className="relative flex-1">
+                <input 
+                  type="text" 
+                  placeholder="搜索品牌、材质..." 
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-2xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm font-bold"
+                />
+                <svg className="w-5 h-5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                </svg>
+              </div>
+              <button 
+                onClick={() => setIsAddModalOpen(true)}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 rounded-2xl transition-all shadow-lg shadow-indigo-100 flex items-center space-x-2 font-black whitespace-nowrap"
+              >
+                <Icons.Plus className="w-5 h-5" />
+                <span>新增耗材</span>
+              </button>
+            </div>
+          </div>
+
+          {filteredFilaments.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {filteredFilaments.map(filament => (
+                <FilamentCard 
+                  key={filament.id} 
+                  filament={filament} 
+                  onUpdate={handleUpdate} 
+                  onDelete={handleDelete} 
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="h-64 flex flex-col items-center justify-center bg-white rounded-3xl border border-dashed border-slate-200">
+               <div className="bg-slate-50 p-4 rounded-full mb-4">
+                <Icons.Box className="w-8 h-8 text-slate-300" />
+               </div>
+               <p className="text-slate-400 font-bold">空空如也，点击右上角入库</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'stats' && <Dashboard filaments={filaments} />}
+
+      {activeTab === 'ai' && <AIAssistant onAddFromAI={handleAddFromAI} />}
+
+      <AddFilamentModal 
+        isOpen={isAddModalOpen} 
+        onClose={() => setIsAddModalOpen(false)} 
+        onAdd={handleManualAdd} 
+      />
+    </Layout>
+  );
+};
+
+export default App;
